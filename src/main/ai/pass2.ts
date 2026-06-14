@@ -1,7 +1,8 @@
-import type { Finding, Pass2Entry, Priority, ProjectFile } from '@shared/models'
+import type { Finding, Pass2Entry, Priority, ProjectFile, Scan } from '@shared/models'
 import { EVT } from '@shared/ipc-contract'
 import { PASS2_SCHEMA, type Pass2Output, type Pass2OutputEntry } from '@shared/ai-schemas'
 import { worstPriority } from '@shared/mapping'
+import { computeMetrics } from '@shared/scan-metrics'
 import { broadcast } from '../ipc/events'
 import { writeProject } from '../persistence/ProjectStore'
 import { SYSTEM_PROMPT } from './system-prompt'
@@ -57,10 +58,15 @@ function normalizeEntry(e: Pass2OutputEntry, byId: Map<string, Finding>): Pass2E
 }
 
 /** Consolidate all Pass-1 results into per-(page × criterion) report entries. */
-export async function runPass2(project: ProjectFile, client: AiClient): Promise<Pass2Entry[]> {
-  const interpreted = project.findings.filter((f) => f.pass1)
+export async function runPass2(
+  project: ProjectFile,
+  scan: Scan,
+  client: AiClient
+): Promise<Pass2Entry[]> {
+  const interpreted = scan.findings.filter((f) => f.pass1)
   if (interpreted.length === 0) {
-    project.pass2 = []
+    scan.pass2 = []
+    scan.metrics = computeMetrics(scan)
     await writeProject(project)
     broadcast(EVT.aiPass2Done, { entries: [] })
     return []
@@ -86,8 +92,9 @@ export async function runPass2(project: ProjectFile, client: AiClient): Promise<
   const byId = new Map(interpreted.map((f) => [f.id, f] as const))
   const entries = (out.entries ?? []).map((e) => normalizeEntry(e, byId))
 
-  project.pass2 = entries
-  project.scanState = 'reported'
+  scan.pass2 = entries
+  scan.scanState = 'reported'
+  scan.metrics = computeMetrics(scan)
   await writeProject(project)
   broadcast(EVT.aiPass2Done, { entries })
   return entries

@@ -20,6 +20,7 @@ export const IPC = {
   projectOpen: 'project:open',
   projectList: 'project:list',
   projectSave: 'project:save',
+  projectSetCurrentScan: 'project:setCurrentScan',
   projectExport: 'project:export',
   screenshotGet: 'screenshot:get',
   authOpenLogin: 'auth:openLogin',
@@ -65,8 +66,15 @@ export interface ProjectSavePatch {
   patch: Partial<Omit<ProjectFile, 'id' | 'schemaVersion'>>
 }
 
+export interface SetCurrentScanRequest {
+  projectId: string
+  scanId: string
+}
+
 export interface ExportRequest {
   projectId: string
+  /** Which scan to export; defaults to the project's current scan. */
+  scanId?: string
   /** Optional explicit path; when omitted the main process shows a save dialog. */
   outPath?: string
   includeScreenshots?: boolean
@@ -96,7 +104,15 @@ export interface TemplateOverrideRequest {
 
 export interface RunPass1Request {
   projectId: string
+  /** Which scan's findings to interpret; defaults to the current scan. */
+  scanId?: string
   findingIds: string[]
+}
+
+export interface RunPass2Request {
+  projectId: string
+  /** Which scan to consolidate; defaults to the current scan. */
+  scanId?: string
 }
 
 export interface TestCredentialsRequest {
@@ -167,6 +183,8 @@ export interface AxeArmApi {
   openProject(dir: string): Promise<ProjectFile>
   listProjects(): Promise<ProjectSummary[]>
   saveProject(req: ProjectSavePatch): Promise<{ updatedAt: string }>
+  /** Switch which scan the dashboard shows (persists currentScanId). */
+  setCurrentScan(req: SetCurrentScanRequest): Promise<{ updatedAt: string }>
   exportReport(req: ExportRequest): Promise<ExportResponse>
   /** Read a stored screenshot back as a `data:image/jpeg;base64,…` URI (null if missing). */
   getScreenshot(req: ScreenshotRequest): Promise<string | null>
@@ -179,7 +197,7 @@ export interface AxeArmApi {
   setTemplateOverride(req: TemplateOverrideRequest): Promise<{ ok: true }>
   // ai
   runPass1(req: RunPass1Request): Promise<{ started: true }>
-  runPass2(projectId: string): Promise<{ started: true }>
+  runPass2(req: RunPass2Request): Promise<{ started: true }>
   testCredentials(req: TestCredentialsRequest): Promise<TestCredentialsResponse>
   // settings
   getSettings(): Promise<SettingsView>

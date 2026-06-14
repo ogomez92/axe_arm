@@ -3,9 +3,10 @@ import { app } from 'electron'
 import { OffscreenScanner } from './scan/OffscreenScanner'
 import { runAxe } from './scan/axe-runner'
 import { captureElementScreenshot } from './scan/screenshot'
-import { createProject, loadProject } from './persistence/ProjectStore'
+import { createProject, loadProject, createScan } from './persistence/ProjectStore'
 import { ScanController } from './scan/ScanController'
 import { buildExportReport, validateReport } from './persistence/export'
+import { currentScan } from '@shared/scan-metrics'
 
 const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Smoke Test Page</title></head>
 <body>
@@ -137,23 +138,28 @@ export async function runSmokeFull(): Promise<void> {
     })
 
     const project = await loadProject(projectId)
-    await new ScanController(project).run()
+    const scan = createScan(project, project.config)
+    await new ScanController(project, scan).run()
 
     const after = await loadProject(projectId)
-    const scanned = after.pages.filter((p) => p.status === 'scanned').length
-    const skipped = after.pages.filter((p) => p.status === 'skipped-template-covered').length
-    const withScreens = after.findings.filter((f) => f.elementScreenshot).length
-    const maxOcc = Math.max(0, ...after.findings.map((f) => f.occurrences.length))
+    const afterScan = currentScan(after)
+    if (!afterScan) throw new Error('no scan persisted')
+    const scanned = afterScan.pages.filter((p) => p.status === 'scanned').length
+    const skipped = afterScan.pages.filter((p) => p.status === 'skipped-template-covered').length
+    const withScreens = afterScan.findings.filter((f) => f.elementScreenshot).length
+    const maxOcc = Math.max(0, ...afterScan.findings.map((f) => f.occurrences.length))
     console.log(
-      `[smoke-full] scanned=${scanned} skipped=${skipped} findings=${after.findings.length} ` +
-        `templates=[${after.templates.map((t) => `${t.signature}:${t.scannedCount}`).join(', ')}] ` +
-        `screenshots=${withScreens} maxOccurrences=${maxOcc}`
+      `[smoke-full] scans=${after.scans.length} scanned=${scanned} skipped=${skipped} ` +
+        `findings=${afterScan.findings.length} ` +
+        `templates=[${afterScan.templates.map((t) => `${t.signature}:${t.scannedCount}`).join(', ')}] ` +
+        `screenshots=${withScreens} maxOccurrences=${maxOcc} ` +
+        `metrics=${JSON.stringify(afterScan.metrics)}`
     )
     console.log(
-      `[smoke-full] pages=${after.pages.map((p) => `${p.status}(${p.templateSignature})`).join(', ')}`
+      `[smoke-full] pages=${afterScan.pages.map((p) => `${p.status}(${p.templateSignature})`).join(', ')}`
     )
 
-    const report = await buildExportReport(after, true)
+    const report = await buildExportReport(after, undefined, true)
     const validation = validateReport(JSON.parse(JSON.stringify(report)))
     console.log(
       `[smoke-full] export issues=${report.issues.length} pages=${report.pages.length} ` +
@@ -162,7 +168,7 @@ export async function runSmokeFull(): Promise<void> {
 
     const pass =
       scanned >= 2 &&
-      after.findings.length > 0 &&
+      afterScan.findings.length > 0 &&
       maxOcc >= 2 && // dedup collapsed a repeated element
       report.issues.length > 0 &&
       validation.ok

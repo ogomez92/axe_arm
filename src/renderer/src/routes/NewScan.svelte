@@ -101,7 +101,10 @@
           <li>
             <button class="open" onclick={() => app.openExisting(p)}>
               <span class="pname">{p.name}</span>
-              <span class="pmeta">{p.scanState} · {new Date(p.updatedAt).toLocaleString()}</span>
+              <span class="pmeta">
+                {p.scanCount} scan{p.scanCount === 1 ? '' : 's'} · {p.lastIssueCount} issues ·
+                {p.scanState} · {new Date(p.updatedAt).toLocaleString()}
+              </span>
             </button>
           </li>
         {/each}

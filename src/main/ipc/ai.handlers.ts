@@ -3,10 +3,12 @@ import {
   IPC,
   EVT,
   type RunPass1Request,
+  type RunPass2Request,
   type TestCredentialsRequest,
   type TestCredentialsResponse
 } from '@shared/ipc-contract'
 import type { AuthMode, ModelId } from '@shared/models'
+import { scanById } from '@shared/scan-metrics'
 import { loadProject, writeProject } from '../persistence/ProjectStore'
 import { getApiKey } from '../settings/SettingsStore'
 import { makeAiClient, type AiClient } from '../ai/AnthropicClient'
@@ -22,17 +24,21 @@ async function clientFor(authMode: AuthMode, model: ModelId): Promise<AiClient> 
 export function registerAiHandlers(): void {
   ipcMain.handle(IPC.aiRunPass1, async (_e, req: RunPass1Request) => {
     const project = await loadProject(req.projectId)
+    const scan = scanById(project, req.scanId)
+    if (!scan) return { started: true as const }
     const client = await clientFor(project.aiSettings.authMode, project.aiSettings.model)
-    project.scanState = 'ai-running'
+    scan.scanState = 'ai-running'
     await writeProject(project)
-    void runPass1(project, req.findingIds, client)
+    void runPass1(project, scan, req.findingIds, client)
     return { started: true as const }
   })
 
-  ipcMain.handle(IPC.aiRunPass2, async (_e, projectId: string) => {
-    const project = await loadProject(projectId)
+  ipcMain.handle(IPC.aiRunPass2, async (_e, req: RunPass2Request) => {
+    const project = await loadProject(req.projectId)
+    const scan = scanById(project, req.scanId)
+    if (!scan) return { started: true as const }
     const client = await clientFor(project.aiSettings.authMode, project.aiSettings.model)
-    void runPass2(project, client).catch((err) =>
+    void runPass2(project, scan, client).catch((err) =>
       broadcast(EVT.aiError, {
         stage: 'pass2',
         message: err instanceof Error ? err.message : String(err)

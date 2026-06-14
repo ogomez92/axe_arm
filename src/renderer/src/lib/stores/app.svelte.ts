@@ -2,6 +2,8 @@ import type {
   Finding,
   ProjectFile,
   ProjectSummary,
+  Scan,
+  ScanDiff,
   TemplateGroup,
   TemplateOverride
 } from '@shared/models'
@@ -11,15 +13,18 @@ import type {
   NewProjectRequest
 } from '@shared/ipc-contract'
 import type { AuthMode, ModelId } from '@shared/models'
+import { scanById, computeDiff, previousScan } from '@shared/scan-metrics'
 import { api } from '../api'
 
-export type View = 'home' | 'login' | 'scanning' | 'dashboard' | 'settings'
+export type View = 'home' | 'login' | 'scanning' | 'dashboard' | 'trends' | 'settings'
 
 class AppStore {
   view = $state<View>('home')
   projectId = $state<string | null>(null)
   projectDir = $state<string | null>(null)
   project = $state<ProjectFile | null>(null)
+  /** Which scan the dashboard/trends views focus on (defaults to currentScanId). */
+  activeScanId = $state<string | null>(null)
 
   // live scan
   progress = $state<ScanProgress | null>(null)
@@ -43,6 +48,20 @@ class AppStore {
   projects = $state<ProjectSummary[]>([])
   toast = $state<string | null>(null)
 
+  // ---- derived scan views ----
+  /** The scan currently shown (activeScanId, falling back to current/latest). */
+  get activeScan(): Scan | null {
+    if (!this.project) return null
+    return scanById(this.project, this.activeScanId ?? this.project.currentScanId)
+  }
+
+  /** How the active scan compares to the one before it (null if first/none). */
+  get activeDiff(): ScanDiff | null {
+    const scan = this.activeScan
+    if (!this.project || !scan) return null
+    return computeDiff(scan, previousScan(this.project, scan.id))
+  }
+
   // ---- live scan mutations (called from event subscriptions) ----
   setProgress(p: ScanProgress): void {
     this.progress = p
@@ -62,6 +81,8 @@ class AppStore {
   async scanFinished(state: string): Promise<void> {
     this.scanRunning = false
     this.scanDoneState = state
+    // Follow the freshly-finished scan.
+    this.activeScanId = null
     await this.reloadProject()
     this.view = 'dashboard'
   }
@@ -80,6 +101,7 @@ class AppStore {
     this.projectId = projectId
     this.projectDir = dir
     this.project = await api.openProject(dir)
+    this.activeScanId = null
     this.resetLive()
     if (config.requireLogin) {
       this.view = 'login'
@@ -91,6 +113,7 @@ class AppStore {
   async openExisting(summary: ProjectSummary): Promise<void> {
     this.projectId = summary.id
     this.projectDir = summary.dir
+    this.activeScanId = null
     await this.reloadProject()
     this.view = 'dashboard'
   }
@@ -104,6 +127,7 @@ class AppStore {
     this.aiStage = 'idle'
   }
 
+  /** Start a new scan in the current project (appends to its scan history). */
   async startScan(): Promise<void> {
     if (!this.projectId) return
     this.resetLive()
@@ -116,6 +140,14 @@ class AppStore {
     if (this.projectId) await api.cancelScan(this.projectId)
   }
 
+  /** Switch which scan the dashboard shows (and persist it as current). */
+  async switchScan(scanId: string): Promise<void> {
+    this.activeScanId = scanId
+    if (this.project) this.project.currentScanId = scanId
+    this.rebuildSelection()
+    if (this.projectId) await api.setCurrentScan({ projectId: this.projectId, scanId })
+  }
+
   async setTemplateOverride(signature: string, override: TemplateOverride | null): Promise<void> {
     if (!this.projectId) return
     await api.setTemplateOverride({ projectId: this.projectId, signature, override })
@@ -125,8 +157,17 @@ class AppStore {
     if (!this.projectDir) return
     const p = await api.openProject(this.projectDir)
     this.project = p
+    // Keep showing the same scan if it still exists; otherwise follow currentScanId.
+    if (!this.activeScanId || !p.scans.some((s) => s.id === this.activeScanId)) {
+      this.activeScanId = p.currentScanId
+    }
+    this.rebuildSelection()
+  }
+
+  /** Rebuild the triage selection map from the active scan's findings. */
+  rebuildSelection(): void {
     const sel: Record<string, boolean> = {}
-    for (const f of p.findings) sel[f.id] = f.selectedForAi !== false
+    for (const f of this.activeScan?.findings ?? []) sel[f.id] = f.selectedForAi !== false
     this.selected = sel
   }
 
@@ -142,7 +183,7 @@ class AppStore {
 
   setAllSelected(value: boolean): void {
     const next: Record<string, boolean> = {}
-    for (const f of this.project?.findings ?? []) next[f.id] = value
+    for (const f of this.activeScan?.findings ?? []) next[f.id] = value
     this.selected = next
   }
 
@@ -158,7 +199,7 @@ class AppStore {
     this.aiStage = 'pass1'
     this.pass1Done = 0
     this.pass1Total = ids.length
-    await api.runPass1({ projectId: this.projectId, findingIds: ids })
+    await api.runPass1({ projectId: this.projectId, scanId: this.activeScanId ?? undefined, findingIds: ids })
   }
 
   async runPass2(): Promise<void> {
@@ -166,7 +207,7 @@ class AppStore {
     this.aiError = null
     this.aiRunning = true
     this.aiStage = 'pass2'
-    await api.runPass2(this.projectId)
+    await api.runPass2({ projectId: this.projectId, scanId: this.activeScanId ?? undefined })
   }
 
   async openLogin(): Promise<void> {
@@ -186,7 +227,7 @@ class AppStore {
 
   async exportReport(): Promise<void> {
     if (!this.projectId) return
-    const res = await api.exportReport({ projectId: this.projectId })
+    const res = await api.exportReport({ projectId: this.projectId, scanId: this.activeScanId ?? undefined })
     if (res.ok) this.toast = `Exported ${res.bytes ?? 0} bytes to ${res.path}`
     else if (res.error !== 'cancelled') this.toast = `Export failed: ${res.error}`
   }

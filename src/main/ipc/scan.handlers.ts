@@ -1,6 +1,7 @@
 import { ipcMain } from 'electron'
 import { IPC, type TemplateOverrideRequest } from '@shared/ipc-contract'
-import { loadProject, writeProject } from '../persistence/ProjectStore'
+import { currentScan } from '@shared/scan-metrics'
+import { loadProject, writeProject, createScan } from '../persistence/ProjectStore'
 import { ScanController } from '../scan/ScanController'
 
 const active = new Map<string, ScanController>()
@@ -9,7 +10,10 @@ export function registerScanHandlers(): void {
   ipcMain.handle(IPC.scanStart, async (_e, projectId: string) => {
     if (active.has(projectId)) return { started: true as const }
     const project = await loadProject(projectId)
-    const controller = new ScanController(project)
+    // Each start appends a fresh scan to history (reusing the project's saved config).
+    const scan = createScan(project, project.config)
+    await writeProject(project)
+    const controller = new ScanController(project, scan)
     active.set(projectId, controller)
     void controller.run().finally(() => active.delete(projectId))
     return { started: true as const }
@@ -26,7 +30,8 @@ export function registerScanHandlers(): void {
       controller.setOverride(req.signature, req.override)
     } else {
       const project = await loadProject(req.projectId)
-      const group = project.templates.find((t) => t.signature === req.signature)
+      const scan = currentScan(project)
+      const group = scan?.templates.find((t) => t.signature === req.signature)
       if (group) {
         group.override = req.override ?? undefined
         await writeProject(project)

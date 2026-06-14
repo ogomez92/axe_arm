@@ -125,19 +125,56 @@ export interface Pass2Entry {
   memberFindingIds: string[]
 }
 
-export interface ProjectFile {
-  schemaVersion: 1
+/** Cached per-scan summary, computed at scan finish (and on migration). */
+export interface ScanMetrics {
+  /** Number of unique findings (after crawl-time element dedup). */
+  total: number
+  /** Counts split by effective priority (pass1 override wins over the axe seed). */
+  byPriority: { 1: number; 2: number; 3: number }
+  pagesScanned: number
+  /** Number of Pass-2 consolidated entries (0 if consolidation hasn't run). */
+  consolidated: number
+}
+
+/** How a scan compares to the one before it (by stable finding signature). */
+export interface ScanDiff {
+  previousScanId: string | null
+  /** Signatures present in this scan but not the previous one. */
+  added: number
+  /** Signatures present in the previous scan but gone in this one. */
+  resolved: number
+  /** Signatures present in both. */
+  persisting: number
+}
+
+/** One scan run within a project. Owns everything that used to live on ProjectFile. */
+export interface Scan {
   id: string
-  name: string
   createdAt: string
-  updatedAt: string
+  finishedAt?: string
+  /** Snapshot of the config this scan actually ran with. */
   config: ScanConfig
-  aiSettings: AiSettings
   scanState: ScanState
   pages: PageRecord[]
   templates: TemplateGroup[]
   findings: Finding[]
   pass2?: Pass2Entry[]
+  metrics?: ScanMetrics
+}
+
+export interface ProjectFile {
+  schemaVersion: 2
+  id: string
+  name: string
+  createdAt: string
+  updatedAt: string
+  /** Default / last-used config — prefills the form and is reused on re-scan. */
+  config: ScanConfig
+  aiSettings: AiSettings
+  /** Scan history, oldest first. */
+  scans: Scan[]
+  /** Which scan the dashboard currently shows (null before the first scan). */
+  currentScanId: string | null
 }
 
 /** Lightweight descriptor used by the project list view. */
@@ -146,5 +183,9 @@ export interface ProjectSummary {
   name: string
   dir: string
   updatedAt: string
+  /** State of the current (most recent) scan, or 'idle' if none. */
   scanState: ScanState
+  scanCount: number
+  /** Unique issue count of the current scan (0 if none). */
+  lastIssueCount: number
 }

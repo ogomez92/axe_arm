@@ -13,6 +13,7 @@ const api: AxeArmApi = {
   openProject: (dir) => ipcRenderer.invoke(IPC.projectOpen, dir),
   listProjects: () => ipcRenderer.invoke(IPC.projectList),
   saveProject: (req) => ipcRenderer.invoke(IPC.projectSave, req),
+  setCurrentScan: (req) => ipcRenderer.invoke(IPC.projectSetCurrentScan, req),
   exportReport: (req) => ipcRenderer.invoke(IPC.projectExport, req),
   getScreenshot: (req) => ipcRenderer.invoke(IPC.screenshotGet, req),
   // auth
@@ -24,7 +25,7 @@ const api: AxeArmApi = {
   setTemplateOverride: (req) => ipcRenderer.invoke(IPC.scanTemplateOverride, req),
   // ai
   runPass1: (req) => ipcRenderer.invoke(IPC.aiRunPass1, req),
-  runPass2: (projectId) => ipcRenderer.invoke(IPC.aiRunPass2, projectId),
+  runPass2: (req) => ipcRenderer.invoke(IPC.aiRunPass2, req),
   testCredentials: (req) => ipcRenderer.invoke(IPC.aiTestCredentials, req),
   // settings
   getSettings: () => ipcRenderer.invoke(IPC.settingsGet),

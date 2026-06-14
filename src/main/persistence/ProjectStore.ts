@@ -1,12 +1,16 @@
 import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
 import { mkdir, readFile, writeFile, rename, readdir, stat } from 'node:fs/promises'
-import type { ProjectFile, ProjectSummary } from '@shared/models'
+import type { ProjectFile, ProjectSummary, Scan, ScanConfig } from '@shared/models'
 import type { NewProjectRequest, NewProjectResponse, ProjectSavePatch } from '@shared/ipc-contract'
+import { migrateProject } from '@shared/migrate'
+import { metricsOf } from '@shared/scan-metrics'
 import {
   projectsRoot,
   projectDir,
   projectJsonPath,
   screenshotsDir,
+  scanScreenshotsDir,
   screenshotPath,
   screenshotRelPath
 } from './paths'
@@ -28,17 +32,15 @@ export async function createProject(req: NewProjectRequest): Promise<NewProjectR
   await mkdir(screenshotsDir(dir), { recursive: true })
   const now = nowIso()
   const project: ProjectFile = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     id,
     name: req.name,
     createdAt: now,
     updatedAt: now,
     config: req.config,
     aiSettings: req.aiSettings,
-    scanState: 'idle',
-    pages: [],
-    templates: [],
-    findings: []
+    scans: [],
+    currentScanId: null
   }
   await writeJsonAtomic(projectJsonPath(dir), project)
   return { projectId: id, dir }
@@ -46,7 +48,7 @@ export async function createProject(req: NewProjectRequest): Promise<NewProjectR
 
 export async function openProject(dir: string): Promise<ProjectFile> {
   const raw = await readFile(projectJsonPath(dir), 'utf8')
-  return JSON.parse(raw) as ProjectFile
+  return migrateProject(JSON.parse(raw))
 }
 
 export async function loadProject(projectId: string): Promise<ProjectFile> {
@@ -70,10 +72,29 @@ export async function saveProject(req: ProjectSavePatch): Promise<{ updatedAt: s
     ...existing,
     ...req.patch,
     id: existing.id,
-    schemaVersion: 1
+    schemaVersion: 2
   }
   const updatedAt = await writeProject(merged)
   return { updatedAt }
+}
+
+/**
+ * Append a fresh scan to a project (state 'scanning') and make it current.
+ * Mutates the in-memory project; the caller is responsible for persisting.
+ */
+export function createScan(project: ProjectFile, config: ScanConfig): Scan {
+  const scan: Scan = {
+    id: randomUUID(),
+    createdAt: nowIso(),
+    config,
+    scanState: 'scanning',
+    pages: [],
+    templates: [],
+    findings: []
+  }
+  project.scans.push(scan)
+  project.currentScanId = scan.id
+  return scan
 }
 
 export async function listProjects(): Promise<ProjectSummary[]> {
@@ -91,12 +112,17 @@ export async function listProjects(): Promise<ProjectSummary[]> {
       const s = await stat(dir)
       if (!s.isDirectory()) continue
       const project = await openProject(dir)
+      const current =
+        project.scans.find((sc) => sc.id === project.currentScanId) ??
+        project.scans[project.scans.length - 1]
       summaries.push({
         id: project.id,
         name: project.name,
         dir,
         updatedAt: project.updatedAt,
-        scanState: project.scanState
+        scanState: current?.scanState ?? 'idle',
+        scanCount: project.scans.length,
+        lastIssueCount: current ? metricsOf(current).total : 0
       })
     } catch {
       // Skip non-project directories / unreadable projects.
@@ -106,19 +132,20 @@ export async function listProjects(): Promise<ProjectSummary[]> {
   return summaries
 }
 
-/** Persist a screenshot buffer; returns the project-relative path to store in findings. */
+/** Persist a screenshot buffer under the scan's folder; returns the project-relative path. */
 export async function saveScreenshot(
   dir: string,
+  scanId: string,
   filename: string,
   data: Buffer
 ): Promise<string> {
-  await mkdir(screenshotsDir(dir), { recursive: true })
-  await writeFile(screenshotPath(dir, filename), data)
-  return screenshotRelPath(filename)
+  await mkdir(scanScreenshotsDir(dir, scanId), { recursive: true })
+  await writeFile(screenshotPath(dir, scanId, filename), data)
+  return screenshotRelPath(scanId, filename)
 }
 
-/** Read a screenshot back (used by the export step to inline base64). */
+/** Read a screenshot back by its stored relative path (handles legacy flat + per-scan paths). */
 export async function readScreenshot(dir: string, relPath: string): Promise<Buffer> {
-  const filename = relPath.replace(/^screenshots[\\/]/, '')
-  return readFile(screenshotPath(dir, filename))
+  if (relPath.includes('..')) throw new Error('invalid screenshot path')
+  return readFile(join(dir, relPath))
 }

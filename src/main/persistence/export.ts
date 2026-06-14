@@ -5,6 +5,7 @@ import type { ProjectFile } from '@shared/models'
 import type { ExportIssue, ExportReport } from '@shared/report-schema'
 import { EXPORT_REPORT_JSON_SCHEMA } from '@shared/report-schema'
 import { buildLocation } from '@shared/mapping'
+import { scanById } from '@shared/scan-metrics'
 import { readScreenshot } from './ProjectStore'
 import { projectDir } from './paths'
 
@@ -21,17 +22,22 @@ async function dataUri(dir: string, relPath: string): Promise<string | undefined
   }
 }
 
-/** Assemble the export report from a project (Pass-2 entries > Pass-1 enriched > raw seeds). */
+/** Assemble the export report from one scan (Pass-2 entries > Pass-1 enriched > raw seeds). */
 export async function buildExportReport(
   project: ProjectFile,
+  scanId?: string,
   includeScreenshots = true
 ): Promise<ExportReport> {
   const dir = projectDir(project.id)
-  const byId = new Map(project.findings.map((f) => [f.id, f] as const))
+  const scan = scanById(project, scanId)
+  const findings = scan?.findings ?? []
+  const pages = scan?.pages ?? []
+  const pass2 = scan?.pass2 ?? []
+  const byId = new Map(findings.map((f) => [f.id, f] as const))
   const now = new Date().toISOString()
   const issues: ExportIssue[] = []
   const pageSet = new Set<string>()
-  for (const p of project.pages) {
+  for (const p of pages) {
     if (p.status === 'scanned') pageSet.add(p.pageLabel)
   }
 
@@ -40,8 +46,8 @@ export async function buildExportReport(
     return dataUri(dir, rel)
   }
 
-  if (project.pass2 && project.pass2.length > 0) {
-    for (const e of project.pass2) {
+  if (pass2.length > 0) {
+    for (const e of pass2) {
       const rep = byId.get(e.representativeFindingId)
       const location = rep ? buildLocation(rep.cssTarget, rep.primaryUrl, rep.framePath) : ''
       const screenshot = await shotFor(rep?.elementScreenshot)
@@ -64,7 +70,7 @@ export async function buildExportReport(
       )
     }
   } else {
-    for (const f of project.findings) {
+    for (const f of findings) {
       const p1 = f.pass1
       const location = buildLocation(f.cssTarget, f.primaryUrl, f.framePath)
       const screenshot = await shotFor(f.elementScreenshot)

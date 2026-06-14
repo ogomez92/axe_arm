@@ -6,6 +6,7 @@
   import LoginGate from './routes/LoginGate.svelte'
   import Scanning from './routes/Scanning.svelte'
   import Dashboard from './routes/Dashboard.svelte'
+  import Trends from './routes/Trends.svelte'
   import Settings from './routes/Settings.svelte'
 
   onMount(() => {
@@ -83,6 +84,8 @@
       <Scanning />
     {:else if app.view === 'dashboard'}
       <Dashboard />
+    {:else if app.view === 'trends'}
+      <Trends />
     {:else if app.view === 'settings'}
       <Settings />
     {/if}

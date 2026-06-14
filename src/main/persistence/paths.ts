@@ -18,11 +18,16 @@ export function screenshotsDir(dir: string): string {
   return join(dir, 'screenshots')
 }
 
-export function screenshotPath(dir: string, filename: string): string {
-  return join(screenshotsDir(dir), filename)
+/** Per-scan screenshot directory so re-scans never overwrite earlier images. */
+export function scanScreenshotsDir(dir: string, scanId: string): string {
+  return join(screenshotsDir(dir), scanId)
+}
+
+export function screenshotPath(dir: string, scanId: string, filename: string): string {
+  return join(scanScreenshotsDir(dir, scanId), filename)
 }
 
 /** Relative path stored inside the project file for a screenshot. */
-export function screenshotRelPath(filename: string): string {
-  return `screenshots/${filename}`
+export function screenshotRelPath(scanId: string, filename: string): string {
+  return `screenshots/${scanId}/${filename}`
 }

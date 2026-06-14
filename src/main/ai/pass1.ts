@@ -1,7 +1,8 @@
-import type { Finding, ProjectFile } from '@shared/models'
+import type { Finding, ProjectFile, Scan } from '@shared/models'
 import { EVT } from '@shared/ipc-contract'
 import { PASS1_SCHEMA, type Pass1Output } from '@shared/ai-schemas'
 import { buildLocation } from '@shared/mapping'
+import { computeMetrics } from '@shared/scan-metrics'
 import { broadcast } from '../ipc/events'
 import { writeProject } from '../persistence/ProjectStore'
 import { SYSTEM_PROMPT } from './system-prompt'
@@ -30,11 +31,12 @@ function buildPass1Prompt(f: Finding): string {
 /** Interpret each selected finding individually; stores the result on finding.pass1. */
 export async function runPass1(
   project: ProjectFile,
+  scan: Scan,
   findingIds: string[],
   client: AiClient
 ): Promise<number> {
   const ids = new Set(findingIds)
-  const targets = project.findings.filter((f) => ids.has(f.id))
+  const targets = scan.findings.filter((f) => ids.has(f.id))
   const total = targets.length
   let done = 0
 
@@ -74,6 +76,9 @@ export async function runPass1(
     }
   }
 
+  // Pass-1 can override priorities, so refresh the cached per-priority metrics.
+  scan.metrics = computeMetrics(scan)
+  await writeProject(project)
   broadcast(EVT.aiPass1Done, { count: done })
   return done
 }

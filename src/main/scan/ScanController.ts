@@ -4,6 +4,7 @@ import type {
   Occurrence,
   PageRecord,
   ProjectFile,
+  Scan,
   TemplateGroup,
   TemplateOverride
 } from '@shared/models'
@@ -18,6 +19,7 @@ import {
 import { templateSignature } from '@shared/template'
 import { findingSignature } from '@shared/dedup'
 import { tagToCriterion, impactToPriority, resultTypeToNeedsReview } from '@shared/mapping'
+import { computeMetrics } from '@shared/scan-metrics'
 import { broadcast } from '../ipc/events'
 import { projectDir } from '../persistence/paths'
 import { writeProject, saveScreenshot } from '../persistence/ProjectStore'
@@ -34,7 +36,11 @@ export class ScanController {
   private overrides = new Map<string, TemplateOverride | undefined>()
   private usedLabels = new Map<string, string>()
 
-  constructor(private project: ProjectFile) {}
+  /** `scan` must be a member of `project.scans` (mutations are persisted via the project). */
+  constructor(
+    private project: ProjectFile,
+    private scan: Scan
+  ) {}
 
   requestCancel(): void {
     this.abort.request()
@@ -49,19 +55,20 @@ export class ScanController {
 
   async run(): Promise<void> {
     const project = this.project
+    const scan = this.scan
     const dir = projectDir(project.id)
-    const apex = registrableDomain(project.config.startUrl)
+    const apex = registrableDomain(scan.config.startUrl)
     const queue = new CrawlQueue()
     const findingsBySig = new Map<string, Finding>()
     const startedAt = Date.now()
 
-    const startUrl = normalizeUrl(project.config.startUrl)
+    const startUrl = normalizeUrl(scan.config.startUrl)
     if (!startUrl) {
       this.finish('error', 'Invalid start URL')
       return
     }
     queue.enqueue(startUrl)
-    project.scanState = 'scanning'
+    scan.scanState = 'scanning'
 
     let pagesScanned = 0
     let pagesSkipped = 0
@@ -80,37 +87,37 @@ export class ScanController {
     }
 
     try {
-      while (queue.size > 0 && pagesScanned < project.config.maxPages) {
+      while (queue.size > 0 && pagesScanned < scan.config.maxPages) {
         this.abort.checkpoint()
         const url = queue.next()
         if (url === undefined) break
         if (queue.hasVisited(url)) continue
         queue.markVisited(url)
 
-        if (matchesAnyGlob(url, project.config.excludeGlobs)) {
-          this.recordPage(project, { url, status: 'excluded', sig: '' })
+        if (matchesAnyGlob(url, scan.config.excludeGlobs)) {
+          this.recordPage(scan, { url, status: 'excluded', sig: '' })
           pagesSkipped++
           emitProgress(url)
           continue
         }
-        if (!sameApex(url, project.config.startUrl)) continue
+        if (!sameApex(url, scan.config.startUrl)) continue
 
         const sig = templateSignature(pathnameOf(url))
-        const group = this.getOrCreateTemplate(project, sig, url)
+        const group = this.getOrCreateTemplate(scan, sig, url)
         broadcast(EVT.scanTemplate, group)
 
         const override = this.overrides.get(sig) ?? group.override
         if (override === 'exclude') {
-          this.recordPage(project, { url, status: 'skipped-template-covered', sig })
+          this.recordPage(scan, { url, status: 'skipped-template-covered', sig })
           pagesSkipped++
           emitProgress(url)
           continue
         }
-        if (override !== 'force-scan-all' && group.scannedCount >= project.config.samplesPerTemplate) {
+        if (override !== 'force-scan-all' && group.scannedCount >= scan.config.samplesPerTemplate) {
           if (group.exampleUrls.length < 12 && !group.exampleUrls.includes(url)) {
             group.exampleUrls.push(url)
           }
-          this.recordPage(project, { url, status: 'skipped-template-covered', sig })
+          this.recordPage(scan, { url, status: 'skipped-template-covered', sig })
           pagesSkipped++
           emitProgress(url)
           continue
@@ -119,7 +126,7 @@ export class ScanController {
         this.abort.checkpoint()
         const load = await this.scanner.load(url)
         if (!load.ok) {
-          this.recordPage(project, { url, status: 'error', sig, error: load.error })
+          this.recordPage(scan, { url, status: 'error', sig, error: load.error })
           emitProgress(url)
           await writeProject(project)
           continue
@@ -132,10 +139,10 @@ export class ScanController {
         const { results, externalFrames } = await runAxe(this.scanner.webContents, apex)
         this.abort.checkpoint()
 
-        const pageIndex = project.pages.length
+        const pageIndex = scan.pages.length
         const ctxBuf = await this.scanner.captureViewport()
         const ctxRel = ctxBuf
-          ? await saveScreenshot(dir, `page-${pageIndex}.jpg`, ctxBuf)
+          ? await saveScreenshot(dir, scan.id, `page-${pageIndex}.jpg`, ctxBuf)
           : undefined
 
         group.scannedCount++
@@ -149,16 +156,16 @@ export class ScanController {
           contextScreenshot: ctxRel,
           externalFramesSkipped: externalFrames.length ? externalFrames : undefined
         }
-        project.pages.push(pageRecord)
+        scan.pages.push(pageRecord)
         broadcast(EVT.scanPageDone, pageRecord)
 
-        await this.processResults(project, dir, results, url, pageLabel, ctxRel, findingsBySig)
+        await this.processResults(scan, dir, results, url, pageLabel, ctxRel, findingsBySig)
 
         const links = await this.scanner.extractLinks()
         for (const href of links) {
           const n = normalizeUrl(href, url)
           if (!n) continue
-          if (sameApex(n, project.config.startUrl) && !queue.hasVisited(n)) queue.enqueue(n)
+          if (sameApex(n, scan.config.startUrl) && !queue.hasVisited(n)) queue.enqueue(n)
         }
 
         emitProgress(url)
@@ -178,7 +185,7 @@ export class ScanController {
   }
 
   private async processResults(
-    project: ProjectFile,
+    scan: Scan,
     dir: string,
     results: AxeResult[],
     url: string,
@@ -206,7 +213,7 @@ export class ScanController {
           if (selector) {
             const buf = await captureElementScreenshot(this.scanner, selector)
             if (buf) {
-              finding.elementScreenshot = await saveScreenshot(dir, `${finding.id}.jpg`, buf)
+              finding.elementScreenshot = await saveScreenshot(dir, scan.id, `${finding.id}.jpg`, buf)
             }
           }
         }
@@ -216,7 +223,7 @@ export class ScanController {
         }
 
         findingsBySig.set(sigF, finding)
-        project.findings.push(finding)
+        scan.findings.push(finding)
         broadcast(EVT.scanFinding, finding)
       }
     }
@@ -251,12 +258,12 @@ export class ScanController {
     }
   }
 
-  private getOrCreateTemplate(project: ProjectFile, sig: string, url: string): TemplateGroup {
+  private getOrCreateTemplate(scan: Scan, sig: string, url: string): TemplateGroup {
     let group = this.templates.get(sig)
     if (!group) {
       group = { signature: sig, exampleUrls: [url], scannedCount: 0 }
       this.templates.set(sig, group)
-      project.templates.push(group)
+      scan.templates.push(group)
     } else if (group.exampleUrls.length < 12 && !group.exampleUrls.includes(url)) {
       group.exampleUrls.push(url)
     }
@@ -274,7 +281,7 @@ export class ScanController {
   }
 
   private recordPage(
-    project: ProjectFile,
+    scan: Scan,
     opts: { url: string; status: PageRecord['status']; sig: string; error?: string }
   ): void {
     const record: PageRecord = {
@@ -284,13 +291,15 @@ export class ScanController {
       status: opts.status,
       error: opts.error
     }
-    project.pages.push(record)
+    scan.pages.push(record)
     broadcast(EVT.scanPageDone, record)
   }
 
   private async finish(state: ScanDonePayload['state'], error?: string): Promise<void> {
-    this.project.scanState =
+    this.scan.scanState =
       state === 'scanned' ? 'scanned' : state === 'cancelled' ? 'cancelled' : 'idle'
+    this.scan.finishedAt = new Date().toISOString()
+    this.scan.metrics = computeMetrics(this.scan)
     await writeProject(this.project).catch(() => undefined)
     broadcast(EVT.scanDone, { state, error })
   }
