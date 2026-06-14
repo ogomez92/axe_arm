@@ -16,7 +16,7 @@ import type { AuthMode, ModelId } from '@shared/models'
 import { scanById, computeDiff, previousScan } from '@shared/scan-metrics'
 import { api } from '../api'
 
-export type View = 'home' | 'login' | 'scanning' | 'dashboard' | 'trends' | 'settings'
+export type View = 'home' | 'login' | 'scanning' | 'dashboard' | 'trends' | 'rescan' | 'settings'
 
 class AppStore {
   view = $state<View>('home')
@@ -125,6 +125,31 @@ class AppStore {
     this.scanDoneState = null
     this.aiError = null
     this.aiStage = 'idle'
+  }
+
+  /** Open the editable settings form for a re-scan of the current project. */
+  openRescan(): void {
+    if (this.project) this.view = 'rescan'
+  }
+
+  /**
+   * Persist edited config/aiSettings for the current project, then start a new scan
+   * with them (through the login gate if login is required).
+   */
+  async startRescan(
+    name: string,
+    config: NewProjectRequest['config'],
+    ai: NewProjectRequest['aiSettings']
+  ): Promise<void> {
+    if (!this.projectId) return
+    await api.saveProject({ projectId: this.projectId, patch: { name, config, aiSettings: ai } })
+    await this.reloadProject()
+    this.resetLive()
+    if (config.requireLogin) {
+      this.view = 'login'
+    } else {
+      await this.startScan()
+    }
   }
 
   /** Start a new scan in the current project (appends to its scan history). */

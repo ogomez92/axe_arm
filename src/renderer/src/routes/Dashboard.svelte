@@ -46,7 +46,7 @@
       {#if (project?.scans.length ?? 0) > 1}
         <button onclick={() => (app.view = 'trends')}>📈 Trends</button>
       {/if}
-      <button onclick={() => app.startScan()}>Re-scan</button>
+      <button onclick={() => app.openRescan()}>Re-scan</button>
       <button onclick={() => (app.view = 'home')}>New project</button>
       <button class="primary" disabled={!scan} onclick={() => app.exportReport()}>Export report</button>
     </div>
@@ -144,7 +144,7 @@
     {/if}
   {:else}
     <p class="muted">Run a scan to populate this project.</p>
-    <button class="primary" onclick={() => app.startScan()}>Run scan</button>
+    <button class="primary" onclick={() => app.openRescan()}>Run scan</button>
   {/if}
 </section>
 

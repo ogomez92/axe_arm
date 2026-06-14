@@ -7,6 +7,7 @@
   import Scanning from './routes/Scanning.svelte'
   import Dashboard from './routes/Dashboard.svelte'
   import Trends from './routes/Trends.svelte'
+  import Rescan from './routes/Rescan.svelte'
   import Settings from './routes/Settings.svelte'
 
   onMount(() => {
@@ -86,6 +87,8 @@
       <Dashboard />
     {:else if app.view === 'trends'}
       <Trends />
+    {:else if app.view === 'rescan'}
+      <Rescan />
     {:else if app.view === 'settings'}
       <Settings />
     {/if}
