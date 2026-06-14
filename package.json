@@ -1,0 +1,43 @@
+{
+  "name": "axe-arm",
+  "version": "0.1.0",
+  "description": "Electron accessibility scanner with integrated AI (axe-core + Claude), WCAG 2.2 AA",
+  "main": "./out/main/index.js",
+  "author": "",
+  "license": "MIT",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "start": "electron-vite preview",
+    "typecheck:node": "tsc -p tsconfig.node.json --noEmit",
+    "typecheck:web": "svelte-check --tsconfig ./tsconfig.web.json",
+    "typecheck": "pnpm run typecheck:node && pnpm run typecheck:web",
+    "test": "vitest run",
+    "smoke": "electron-vite build && cross-env AXE_ARM_SMOKE=1 electron .",
+    "smoke:full": "electron-vite build && cross-env AXE_ARM_SMOKE=full electron ."
+  },
+  "dependencies": {
+    "@anthropic-ai/bedrock-sdk": "^0.30.2",
+    "@anthropic-ai/sdk": "^0.104.1",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
+    "axe-core": "^4.12.1",
+    "electron-log": "^5.4.4",
+    "minimatch": "^10.2.5",
+    "tldts": "^7.4.2",
+    "uuid": "^14.0.0"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.1.2",
+    "@types/node": "^25.9.3",
+    "cross-env": "^10.1.0",
+    "electron": "^42.4.0",
+    "electron-vite": "^5.0.0",
+    "svelte": "^5.56.3",
+    "svelte-check": "^4.6.0",
+    "typescript": "^6.0.3",
+    "vite": "^8.0.16",
+    "vitest": "^4.1.8"
+  }
+}
